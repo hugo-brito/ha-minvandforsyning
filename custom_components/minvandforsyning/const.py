@@ -20,8 +20,9 @@ MAX_SCAN_INTERVAL = 86400  # 24 hours in seconds
 DEFAULT_SCAN_INTERVAL = 3600  # 1 hour in seconds
 
 SUPPLIER_ID_SCAN_MIN = 1
-# Each supplier search checks at most this many IDs.
-SUPPLIER_ID_SCAN_BATCH_SIZE = 500
+# Each supplier search checks at most this many IDs, starting with the listed
+# suppliers. The first search covers every listed ID, with room for new ones.
+SUPPLIER_ID_SCAN_BATCH_SIZE = 1000
 SUPPLIER_ID_SCAN_MAX = SUPPLIER_ID_SCAN_MIN + SUPPLIER_ID_SCAN_BATCH_SIZE - 1
 SUPPLIER_SCAN_DELAY_SECONDS = 0.05
 # Some suppliers publish readings days late. Setup accepts a meter with a

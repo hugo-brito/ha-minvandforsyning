@@ -46,9 +46,9 @@ Or manually:
 2. Search for **MinVandforsyning**
 3. Enter your meter number
 4. Choose how to find your water supplier:
-   - **Choose my supplier from the list** shows the water suppliers added so far. If yours isn't there, choose **My supplier isn't on the list** to go back to the other options.
+   - **Choose my supplier from the list** shows the water suppliers added so far. Type part of the name to search the list, or type the supplier ID. If yours isn't there, choose **My supplier isn't on the list** to go back to the other options.
    - **Enter my supplier ID** is for when you already know the numeric supplier ID.
-   - **Search for my supplier** checks supplier IDs 1-500 while showing a progress bar, which can take a few minutes. If nothing is found, you can search the next 500 IDs.
+   - **Search for my supplier** checks supplier IDs 1-1000, starting with the suppliers on the list, while showing a progress bar, which can take a few minutes. If nothing is found, you can search the next 1000 IDs.
 5. Confirm the meter and its latest reading
 
 The supplier ID is a number used by the MinVandforsyning API. It is not the short supplier code, such as `MSV`, that some suppliers use for logging in to minvandforsyning.dk.
@@ -143,8 +143,10 @@ While polling, if the API asks a request for meter data to wait 30 seconds or le
 The integration only accepts a supplier when it has readings for your meter from the last 7 days. If the search finds nothing:
 
 - Check the meter number against the page header on minvandforsyning.dk.
-- Search the next range of supplier IDs when the setup offers it. Each search checks up to 500 IDs.
+- Search the next range of supplier IDs when the setup offers it. Each range has 1000 IDs.
 - If you know your supplier ID, choose **Enter my supplier ID** instead.
+
+If you chose your supplier from the list and setup can't find your meter there, choose **My supplier isn't on the list** and search instead. Please also [open an issue](https://github.com/hugo-brito/ha-minvandforsyning/issues/new), so the list can be fixed.
 
 If setup says the API is limiting requests, wait a few minutes before trying again.
 

@@ -224,14 +224,13 @@ async def test_choose_supplier_from_the_list(
     result = await _choose(hass, "select_supplier")
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "select_supplier"
-    with pytest.raises(InvalidData):
-        await _configure(hass, result, {"supplier_id": "7"})
 
-    result = await _configure(hass, result, {"supplier_id": "42"})
+    result = await _configure(hass, result, {"supplier_id": "Example Vandværk"})
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"supplier_id": "meter_not_found_at_supplier"}
 
-    result = await _configure(hass, result, {"supplier_id": "42"})
+    # A name typed into the search box counts too, whatever its case.
+    result = await _configure(hass, result, {"supplier_id": " example VANDVÆRK "})
     assert result["step_id"] == "confirm_known"
     assert result["description_placeholders"] == {
         "meter_number": METER,
@@ -261,17 +260,38 @@ async def test_supplier_list_is_in_danish_order_with_not_listed_last(
         "Zealand Vand", "Æble Vand", "Ørsted Vand", "Åby Vand",
     ]
     assert options[-1]["value"] == "not_listed"
+    # The searchable list shows a chosen value as it is, so values are the names.
+    assert all(option["value"] == option["label"] for option in options[:-1])
     # Sorting in the frontend would move the last option.
     assert not selector.config.get("sort")
+    # The frontend only gives the list a search box when people may type a value.
+    assert selector.config["custom_value"]
+
+
+async def test_supplier_field_starts_empty_and_keeps_a_refused_value(
+    hass: HomeAssistant,
+) -> None:
+    """A required list would otherwise start on its first supplier."""
+    result = await _choose(hass, "select_supplier")
+    [field] = result["data_schema"].schema
+    assert field.description == {"suggested_value": ""}
+
+    result = await _configure(hass, result, {"supplier_id": "Kragelund"})
+    assert result["errors"] == {"supplier_id": "supplier_not_on_list"}
+    [field] = result["data_schema"].schema
+    assert field.description == {"suggested_value": "Kragelund"}
 
 
 def test_shipped_supplier_names_are_plain_text() -> None:
-    """Names come from public issues, and setup shows them as markdown."""
+    """Setup shows the names as markdown in one list, so each is plain text and unique."""
     assert SHIPPED_SUPPLIERS
+    seen: set[str] = set()
     for supplier_id, name in SHIPPED_SUPPLIERS.items():
         assert type(supplier_id) is int and supplier_id >= 1
         assert name == name.strip() and 2 <= len(name) <= 80, name
         assert not set(name) & set("[]<>*_`#|~\\\n"), name
+        assert name.casefold() not in seen, f"{name} is on the list twice"
+        seen.add(name.casefold())
 
 
 async def test_not_listed_returns_to_the_other_options(hass: HomeAssistant) -> None:
@@ -282,6 +302,29 @@ async def test_not_listed_returns_to_the_other_options(hass: HomeAssistant) -> N
     assert result["type"] is FlowResultType.MENU
     assert result["step_id"] == "supplier_method"
     assert result["menu_options"] == ["manual_supplier", "discover_supplier"]
+
+
+async def test_typed_supplier_id_is_checked_and_other_text_is_refused(
+    hass: HomeAssistant, client: MagicMock,
+) -> None:
+    """The list's search box also lets people type a value of their own."""
+    result = await _choose(hass, "select_supplier")
+
+    for typed in ("Kragelund", "0"):
+        result = await _configure(hass, result, {"supplier_id": typed})
+        assert result["step_id"] == "select_supplier"
+        assert result["errors"] == {"supplier_id": "supplier_not_on_list"}, typed
+    client.async_get_latest_reading.assert_not_awaited()
+    component = Path(__file__).parents[1] / "custom_components" / DOMAIN
+    for path in (component / "strings.json", *(component / "translations").glob("*.json")):
+        strings = json.loads(path.read_text(encoding="utf-8"))
+        assert strings["config"]["error"].get("supplier_not_on_list"), path.name
+
+    result = await _configure(hass, result, {"supplier_id": " 900 "})
+    assert result["step_id"] == "confirm"
+    client.async_get_latest_reading.assert_awaited_once_with(
+        METER, 900, retry_rate_limited=False,
+    )
 
 
 @pytest.mark.parametrize(
@@ -404,7 +447,7 @@ async def test_search_reports_progress_and_offers_the_next_range(
         # Updates are rounded, and an unchanged value sends no update.
         for checked in (1, 2, 2, 3):
             on_progress(checked, 3)
-        return SupplierMatch(612, Decimal("103.052")) if scan_start == 501 else None
+        return SupplierMatch(1612, Decimal("103.052")) if scan_start == 1001 else None
 
     client.async_find_supplier.side_effect = search
 
@@ -415,29 +458,29 @@ async def test_search_reports_progress_and_offers_the_next_range(
     assert result["description_placeholders"] == {
         "meter_number": METER,
         "scan_start": "1",
-        "scan_end": "500",
-        "next_start": "501",
-        "next_end": "1000",
+        "scan_end": "1000",
+        "next_start": "1001",
+        "next_end": "2000",
     }
 
     result = await _configure(hass, result, {"next_step_id": "discover_next"})
     result = await _finish_search(hass, result)
     assert result["step_id"] == "confirm"
-    assert result["description_placeholders"]["supplier_id"] == "612"
+    assert result["description_placeholders"]["supplier_id"] == "1612"
 
     result = await _configure(hass, result, {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["result"].unique_id == METER
-    assert result["data"] == {"meter_number": METER, "supplier_id": 612}
+    assert result["data"] == {"meter_number": METER, "supplier_id": 1612}
     assert result["description"] == "share_supplier"
     assert [
         (call.kwargs["scan_start"], call.kwargs["scan_end"], call.kwargs["candidates"])
         for call in client.async_find_supplier.await_args_list
-    ] == [(1, 500, [42]), (501, 1000, [])]
+    ] == [(1, 1000, [42]), (1001, 2000, [])]
     assert progress == [0.33, 0.67, 1.0, 0.33, 0.67, 1.0]
 
 
-async def test_each_further_search_checks_the_next_500_ids(
+async def test_each_further_search_checks_the_next_1000_ids(
     hass: HomeAssistant, client: MagicMock,
 ) -> None:
     result = await _finish_search(hass, await _choose(hass, "discover_supplier"))
@@ -448,13 +491,13 @@ async def test_each_further_search_checks_the_next_500_ids(
     assert [
         (call.kwargs["scan_start"], call.kwargs["scan_end"])
         for call in client.async_find_supplier.await_args_list
-    ] == [(1, 500), (501, 1000), (1001, 1500)]
+    ] == [(1, 1000), (1001, 2000), (2001, 3000)]
     assert result["step_id"] == "discover_failed"
     assert result["menu_options"] == ["discover_next", "manual_supplier"]
     assert (
         result["description_placeholders"]["next_start"],
         result["description_placeholders"]["next_end"],
-    ) == ("1501", "2000")
+    ) == ("3001", "4000")
 
 
 async def test_search_can_find_a_listed_supplier(
