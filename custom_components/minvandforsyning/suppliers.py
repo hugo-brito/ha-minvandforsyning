@@ -8,4 +8,5 @@ from __future__ import annotations
 # supplier's own website. Never add meter numbers or other personal data.
 KNOWN_SUPPLIERS: dict[int, str] = {
     15: "Furesø Vandforsyning",
+    602: "Hedensted Vandværk",
 }
