@@ -266,12 +266,15 @@ async def test_supplier_list_is_in_danish_order_with_not_listed_last(
 
 
 def test_shipped_supplier_names_are_plain_text() -> None:
-    """Names come from public issues, and setup shows them as markdown."""
+    """Setup shows the names as markdown in one list, so each is plain text and unique."""
     assert SHIPPED_SUPPLIERS
+    seen: set[str] = set()
     for supplier_id, name in SHIPPED_SUPPLIERS.items():
         assert type(supplier_id) is int and supplier_id >= 1
         assert name == name.strip() and 2 <= len(name) <= 80, name
         assert not set(name) & set("[]<>*_`#|~\\\n"), name
+        assert name.casefold() not in seen, f"{name} is on the list twice"
+        seen.add(name.casefold())
 
 
 async def test_not_listed_returns_to_the_other_options(hass: HomeAssistant) -> None:
