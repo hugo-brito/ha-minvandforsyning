@@ -774,7 +774,7 @@ class TestSupplierDiscovery:
             for call in mock_session.get.call_args_list
         ] == ["501", "502"]
 
-    @pytest.mark.parametrize("scan_start,scan_end", [(0, 10), (5, 4), (1, 501)])
+    @pytest.mark.parametrize("scan_start,scan_end", [(0, 10), (5, 4), (1, 1001)])
     @pytest.mark.asyncio
     async def test_invalid_scan_range_sends_no_requests(
         self, client, mock_session, scan_start, scan_end,

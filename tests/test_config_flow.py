@@ -433,7 +433,7 @@ async def test_search_reports_progress_and_offers_the_next_range(
         # Updates are rounded, and an unchanged value sends no update.
         for checked in (1, 2, 2, 3):
             on_progress(checked, 3)
-        return SupplierMatch(612, Decimal("103.052")) if scan_start == 501 else None
+        return SupplierMatch(1612, Decimal("103.052")) if scan_start == 1001 else None
 
     client.async_find_supplier.side_effect = search
 
@@ -444,29 +444,29 @@ async def test_search_reports_progress_and_offers_the_next_range(
     assert result["description_placeholders"] == {
         "meter_number": METER,
         "scan_start": "1",
-        "scan_end": "500",
-        "next_start": "501",
-        "next_end": "1000",
+        "scan_end": "1000",
+        "next_start": "1001",
+        "next_end": "2000",
     }
 
     result = await _configure(hass, result, {"next_step_id": "discover_next"})
     result = await _finish_search(hass, result)
     assert result["step_id"] == "confirm"
-    assert result["description_placeholders"]["supplier_id"] == "612"
+    assert result["description_placeholders"]["supplier_id"] == "1612"
 
     result = await _configure(hass, result, {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["result"].unique_id == METER
-    assert result["data"] == {"meter_number": METER, "supplier_id": 612}
+    assert result["data"] == {"meter_number": METER, "supplier_id": 1612}
     assert result["description"] == "share_supplier"
     assert [
         (call.kwargs["scan_start"], call.kwargs["scan_end"], call.kwargs["candidates"])
         for call in client.async_find_supplier.await_args_list
-    ] == [(1, 500, [42]), (501, 1000, [])]
+    ] == [(1, 1000, [42]), (1001, 2000, [])]
     assert progress == [0.33, 0.67, 1.0, 0.33, 0.67, 1.0]
 
 
-async def test_each_further_search_checks_the_next_500_ids(
+async def test_each_further_search_checks_the_next_1000_ids(
     hass: HomeAssistant, client: MagicMock,
 ) -> None:
     result = await _finish_search(hass, await _choose(hass, "discover_supplier"))
@@ -477,13 +477,13 @@ async def test_each_further_search_checks_the_next_500_ids(
     assert [
         (call.kwargs["scan_start"], call.kwargs["scan_end"])
         for call in client.async_find_supplier.await_args_list
-    ] == [(1, 500), (501, 1000), (1001, 1500)]
+    ] == [(1, 1000), (1001, 2000), (2001, 3000)]
     assert result["step_id"] == "discover_failed"
     assert result["menu_options"] == ["discover_next", "manual_supplier"]
     assert (
         result["description_placeholders"]["next_start"],
         result["description_placeholders"]["next_end"],
-    ) == ("1501", "2000")
+    ) == ("3001", "4000")
 
 
 async def test_search_can_find_a_listed_supplier(
