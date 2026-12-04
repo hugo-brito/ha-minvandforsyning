@@ -31,7 +31,7 @@
           "supplier_id": "Vandforsyning"
         },
         "data_description": {
-          "supplier_id": "Hvis din forsyning ikke står på listen, så vælg den sidste mulighed for i stedet at indtaste eller søge efter dens ID."
+          "supplier_id": "Skriv for at søge efter navn, eller skriv forsynings-ID'et. Hvis din forsyning ikke står på listen, så vælg den sidste mulighed for i stedet at indtaste eller søge efter dens ID."
         }
       },
       "manual_supplier": {
@@ -70,6 +70,7 @@
     "error": {
       "invalid_meter_number": "Indtast et gyldigt målernummer.",
       "meter_not_found_at_supplier": "Denne forsyning har ingen nylige aflæsninger for denne måler. Kontroller forsyningen og målernummeret.",
+      "supplier_not_on_list": "Vælg en forsyning på listen, eller skriv dens forsynings-ID som et tal.",
       "cannot_connect": "Kunne ikke oprette forbindelse til MinVandforsyning API.",
       "rate_limited": "MinVandforsyning API begrænser antallet af forespørgsler. Vent et par minutter, og prøv igen.",
       "invalid_response": "MinVandforsyning API returnerede data, som integrationen ikke kunne læse.",

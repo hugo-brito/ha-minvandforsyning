@@ -31,7 +31,7 @@
           "supplier_id": "Water supplier"
         },
         "data_description": {
-          "supplier_id": "If your supplier isn't on the list, choose the last option to enter or search for its ID instead."
+          "supplier_id": "Type to search by name, or type the supplier ID. If your supplier isn't on the list, choose the last option to enter or search for its ID instead."
         }
       },
       "manual_supplier": {
@@ -70,6 +70,7 @@
     "error": {
       "invalid_meter_number": "Please enter a valid meter number.",
       "meter_not_found_at_supplier": "This supplier has no recent readings for this meter. Check the supplier and meter number.",
+      "supplier_not_on_list": "Choose a supplier from the list, or type its numeric supplier ID.",
       "cannot_connect": "Could not connect to the MinVandforsyning API.",
       "rate_limited": "The MinVandforsyning API is limiting requests. Wait a few minutes and try again.",
       "invalid_response": "The MinVandforsyning API returned data that the integration could not read.",

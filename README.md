@@ -46,7 +46,7 @@ Or manually:
 2. Search for **MinVandforsyning**
 3. Enter your meter number
 4. Choose how to find your water supplier:
-   - **Choose my supplier from the list** shows the water suppliers added so far. If yours isn't there, choose **My supplier isn't on the list** to go back to the other options.
+   - **Choose my supplier from the list** shows the water suppliers added so far. Type part of the name to search the list, or type the supplier ID. If yours isn't there, choose **My supplier isn't on the list** to go back to the other options.
    - **Enter my supplier ID** is for when you already know the numeric supplier ID.
    - **Search for my supplier** checks the suppliers on the list and supplier IDs 1-500 while showing a progress bar, which can take a few minutes. If nothing is found, you can search the next 500 IDs.
 5. Confirm the meter and its latest reading

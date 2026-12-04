@@ -74,17 +74,27 @@ def _error_key(err: Exception) -> str:
 
 def _supplier_options() -> list[SelectOptionDict]:
     """List the known suppliers by name, then a way out of the list."""
-    suppliers = sorted(
-        KNOWN_SUPPLIERS.items(),
-        key=lambda supplier: supplier[1].casefold().translate(_DANISH_ORDER),
+    names = sorted(
+        KNOWN_SUPPLIERS.values(),
+        key=lambda name: name.casefold().translate(_DANISH_ORDER),
     )
+    # The searchable list shows the chosen value itself, so each value is the
+    # supplier's name; names are unique.
     return [
-        *(
-            SelectOptionDict(value=str(supplier_id), label=name)
-            for supplier_id, name in suppliers
-        ),
+        *(SelectOptionDict(value=name, label=name) for name in names),
         SelectOptionDict(value=SUPPLIER_NOT_LISTED, label="My supplier isn't on the list"),
     ]
+
+
+def _chosen_supplier_id(choice: str) -> int | None:
+    """Return the supplier ID for a listed supplier's name, or a typed ID."""
+    wanted = choice.casefold()
+    for supplier_id, name in KNOWN_SUPPLIERS.items():
+        if name.casefold() == wanted:
+            return supplier_id
+    if choice.isascii() and choice.isdigit() and int(choice) >= 1:
+        return int(choice)
+    return None
 
 
 def _supplier_issue_url(supplier_id: int) -> str:
@@ -184,12 +194,18 @@ class MinvandforsyningConfigFlow(ConfigFlow, domain=DOMAIN):
         """Choose a supplier from the known supplier list."""
         errors: dict[str, str] = {}
         if user_input is not None:
-            if user_input[CONF_SUPPLIER_ID] == SUPPLIER_NOT_LISTED:
+            choice = user_input[CONF_SUPPLIER_ID].strip()
+            if choice == SUPPLIER_NOT_LISTED:
                 self._offer_supplier_list = False
                 return await self.async_step_supplier_method()
-            errors = await self._async_validate_supplier(int(user_input[CONF_SUPPLIER_ID]))
-            if not errors:
-                return await self.async_step_confirm()
+            # The search box also takes typed text: a supplier's name or an ID.
+            supplier_id = _chosen_supplier_id(choice)
+            if supplier_id is None:
+                errors = {CONF_SUPPLIER_ID: "supplier_not_on_list"}
+            else:
+                errors = await self._async_validate_supplier(supplier_id)
+                if not errors:
+                    return await self.async_step_confirm()
 
         schema = vol.Schema(
             {
@@ -198,6 +214,9 @@ class MinvandforsyningConfigFlow(ConfigFlow, domain=DOMAIN):
                         options=_supplier_options(),
                         mode=SelectSelectorMode.DROPDOWN,
                         translation_key="supplier",
+                        # The frontend only gives the list a search box when
+                        # people may also type a value of their own.
+                        custom_value=True,
                     )
                 ),
             }

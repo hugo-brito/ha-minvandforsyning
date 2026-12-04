@@ -224,14 +224,13 @@ async def test_choose_supplier_from_the_list(
     result = await _choose(hass, "select_supplier")
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "select_supplier"
-    with pytest.raises(InvalidData):
-        await _configure(hass, result, {"supplier_id": "7"})
 
-    result = await _configure(hass, result, {"supplier_id": "42"})
+    result = await _configure(hass, result, {"supplier_id": "Example Vandværk"})
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"supplier_id": "meter_not_found_at_supplier"}
 
-    result = await _configure(hass, result, {"supplier_id": "42"})
+    # A name typed into the search box counts too, whatever its case.
+    result = await _configure(hass, result, {"supplier_id": " example VANDVÆRK "})
     assert result["step_id"] == "confirm_known"
     assert result["description_placeholders"] == {
         "meter_number": METER,
@@ -261,8 +260,12 @@ async def test_supplier_list_is_in_danish_order_with_not_listed_last(
         "Zealand Vand", "Æble Vand", "Ørsted Vand", "Åby Vand",
     ]
     assert options[-1]["value"] == "not_listed"
+    # The searchable list shows a chosen value as it is, so values are the names.
+    assert all(option["value"] == option["label"] for option in options[:-1])
     # Sorting in the frontend would move the last option.
     assert not selector.config.get("sort")
+    # The frontend only gives the list a search box when people may type a value.
+    assert selector.config["custom_value"]
 
 
 def test_shipped_supplier_names_are_plain_text() -> None:
@@ -285,6 +288,29 @@ async def test_not_listed_returns_to_the_other_options(hass: HomeAssistant) -> N
     assert result["type"] is FlowResultType.MENU
     assert result["step_id"] == "supplier_method"
     assert result["menu_options"] == ["manual_supplier", "discover_supplier"]
+
+
+async def test_typed_supplier_id_is_checked_and_other_text_is_refused(
+    hass: HomeAssistant, client: MagicMock,
+) -> None:
+    """The list's search box also lets people type a value of their own."""
+    result = await _choose(hass, "select_supplier")
+
+    for typed in ("Kragelund", "0"):
+        result = await _configure(hass, result, {"supplier_id": typed})
+        assert result["step_id"] == "select_supplier"
+        assert result["errors"] == {"supplier_id": "supplier_not_on_list"}, typed
+    client.async_get_latest_reading.assert_not_awaited()
+    component = Path(__file__).parents[1] / "custom_components" / DOMAIN
+    for path in (component / "strings.json", *(component / "translations").glob("*.json")):
+        strings = json.loads(path.read_text(encoding="utf-8"))
+        assert strings["config"]["error"].get("supplier_not_on_list"), path.name
+
+    result = await _configure(hass, result, {"supplier_id": " 900 "})
+    assert result["step_id"] == "confirm"
+    client.async_get_latest_reading.assert_awaited_once_with(
+        METER, 900, retry_rate_limited=False,
+    )
 
 
 @pytest.mark.parametrize(
