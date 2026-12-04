@@ -209,13 +209,18 @@ class MinvandforsyningConfigFlow(ConfigFlow, domain=DOMAIN):
 
         schema = vol.Schema(
             {
-                vol.Required(CONF_SUPPLIER_ID): SelectSelector(
+                # Start empty, so nobody submits the first supplier by accident.
+                vol.Required(
+                    CONF_SUPPLIER_ID, description={"suggested_value": ""}
+                ): SelectSelector(
                     SelectSelectorConfig(
                         options=_supplier_options(),
                         mode=SelectSelectorMode.DROPDOWN,
                         translation_key="supplier",
-                        # The frontend only gives the list a search box when
-                        # people may also type a value of their own.
+                        # Until the minimum Home Assistant version includes
+                        # home-assistant/frontend#55860, the frontend only gives
+                        # the list a search box when people may also type a
+                        # value of their own.
                         custom_value=True,
                     )
                 ),

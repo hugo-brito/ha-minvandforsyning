@@ -268,6 +268,20 @@ async def test_supplier_list_is_in_danish_order_with_not_listed_last(
     assert selector.config["custom_value"]
 
 
+async def test_supplier_field_starts_empty_and_keeps_a_refused_value(
+    hass: HomeAssistant,
+) -> None:
+    """A required list would otherwise start on its first supplier."""
+    result = await _choose(hass, "select_supplier")
+    [field] = result["data_schema"].schema
+    assert field.description == {"suggested_value": ""}
+
+    result = await _configure(hass, result, {"supplier_id": "Kragelund"})
+    assert result["errors"] == {"supplier_id": "supplier_not_on_list"}
+    [field] = result["data_schema"].schema
+    assert field.description == {"suggested_value": "Kragelund"}
+
+
 def test_shipped_supplier_names_are_plain_text() -> None:
     """Setup shows the names as markdown in one list, so each is plain text and unique."""
     assert SHIPPED_SUPPLIERS
