@@ -1102,6 +1102,7 @@ async def test_a_repeated_backfill_keeps_the_sum_after_missing_hours(
 
     assert await _hourly_sums(hass) == pytest.approx(stored)
 
+
 @pytest.mark.usefixtures("recorder_mock")
 async def test_a_reading_dated_in_the_future_does_not_stop_the_statistics(
     hass: HomeAssistant, supplier_api: MagicMock, entity_registry: er.EntityRegistry,
