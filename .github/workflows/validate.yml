@@ -36,11 +36,12 @@ jobs:
           python-version: "3.14"
       # Test the minimum Home Assistant version from hacs.json. The official
       # test package has the same version as Home Assistant and pins pytest.
-      # Home Assistant's own constraints keep its unpinned dependencies, such as
-      # habluetooth, at the versions that it was released with.
-      - run: >-
-          pip install "pytest-homeassistant==$HA_VERSION"
-          -c "https://raw.githubusercontent.com/home-assistant/core/$HA_VERSION/homeassistant/package_constraints.txt"
+      # The constraints in Home Assistant's own package keep its unpinned
+      # dependencies, such as habluetooth, at the versions it was released with.
+      - run: |
+          pip install --no-deps --target "$RUNNER_TEMP/ha" "homeassistant==$HA_VERSION"
+          pip install "pytest-homeassistant==$HA_VERSION" \
+            -c "$RUNNER_TEMP/ha/homeassistant/package_constraints.txt"
         env:
           HA_VERSION: "2026.11.0"
       - run: pytest tests/ -v
