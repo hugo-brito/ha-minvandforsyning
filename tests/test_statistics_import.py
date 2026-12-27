@@ -1058,6 +1058,52 @@ async def test_polls_import_readings_that_the_supplier_publishes_days_late(
 
 
 @pytest.mark.usefixtures("recorder_mock")
+@pytest.mark.parametrize(
+    "published",
+    [
+        pytest.param(lambda hour: not -4 <= hour < 5, id="outage_around_the_window_start"),
+        pytest.param(lambda hour: hour % 24 == 12, id="one_reading_a_day"),
+    ],
+)
+async def test_a_repeated_backfill_keeps_the_sum_after_missing_hours(
+    hass: HomeAssistant, supplier_api: MagicMock, published: Callable[[int], bool],
+) -> None:
+    """The sum continues from the latest stored hour, however long before the window."""
+    today = datetime.now(timezone.utc).replace(
+        hour=0, minute=0, second=0, microsecond=0, tzinfo=None,
+    )
+    window_start = today - timedelta(days=3)
+    hour = timedelta(hours=1)
+    # A reading is dated at the end of its hour. `published` counts hours from the
+    # start of the backfilled window.
+    readings = [
+        reading
+        for reading in _hourly_readings(window_start - timedelta(days=7) + hour, 10 * 24)
+        if published((reading[0] - hour - window_start) // hour)
+    ]
+
+    def respond(meter_number, supplier_id, date_from, date_to, **kwargs):
+        # The API selects the readings by the start of their hour.
+        return supplier_response([
+            reading
+            for reading in readings
+            if date_from.date() <= (reading[0] - hour).date() < date_to.date()
+        ])
+
+    supplier_api.async_get_meter_data.side_effect = respond
+    await _set_up_meter(hass)
+    stored = await _hourly_sums(hass)
+    assert stored == pytest.approx([0.01 * count for count in range(1, len(readings) + 1)])
+
+    await hass.services.async_call(
+        DOMAIN, SERVICE_BACKFILL_STATISTICS, {"days": 3, "force_full": True}, blocking=True,
+    )
+    await _wait_for_statistics(hass)
+
+    assert await _hourly_sums(hass) == pytest.approx(stored)
+
+
+@pytest.mark.usefixtures("recorder_mock")
 async def test_a_reading_dated_in_the_future_does_not_stop_the_statistics(
     hass: HomeAssistant, supplier_api: MagicMock, entity_registry: er.EntityRegistry,
 ) -> None:
