@@ -460,12 +460,12 @@ class MinvandforsyningCoordinator(DataUpdateCoordinator[MinvandforsyningData]):
             first_start_utc = self.reading_start_utc(data.readings[0].date)
             # Preserve continuity when rewriting an overlapping recent window:
             # use the latest stored sum strictly before the first imported
-            # bucket as the starting point. The supplier skips hours, so that
-            # row can be older than the hour before the window.
+            # bucket as the starting point. The supplier can skip hours, so that
+            # sum can be much older than the hour before the window.
             anchor = await get_instance(self.hass).async_add_executor_job(
                 statistics_during_period,
                 self.hass,
-                first_start_utc - timedelta(days=INITIAL_HYDRATE_DAYS),
+                datetime.fromtimestamp(0, timezone.utc),
                 first_start_utc,
                 {statistic_id},
                 "hour",
