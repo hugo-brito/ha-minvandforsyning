@@ -418,6 +418,27 @@ class TestForceFullAndRunningSum:
         assert stats[-1]["sum"] == pytest.approx(1.5)
 
     @pytest.mark.asyncio
+    async def test_force_full_continues_when_the_hour_before_the_window_is_missing(self):
+        """The supplier can have no reading in the hour before the window."""
+        coord = _make_coordinator()
+        data = MinvandforsyningData(_sample_readings())
+        first_ts = datetime(2026, 4, 10, 23, 0, 0, tzinfo=timezone.utc).timestamp()
+        last_stats = {
+            _DEFAULT_STATISTIC_ID: [
+                {"start": first_ts - 13 * 3600, "sum": 49.0},
+                {"start": first_ts - 12 * 3600, "sum": 50.0},
+                {"start": first_ts, "sum": 99.0},
+            ],
+        }
+
+        with _RecorderPatches(last_stats=last_stats) as p:
+            await coord.async_import_readings(data, force_full=True)
+
+        stats = p.import_stats.call_args[0][2]
+        assert stats[0]["sum"] == pytest.approx(50.1)
+        assert stats[-1]["sum"] == pytest.approx(51.5)
+
+    @pytest.mark.asyncio
     async def test_force_full_treats_anchor_with_null_sum_as_zero(self):
         """A recorder row whose ``sum`` is ``None`` must seed at 0, not raise."""
         coord = _make_coordinator()
@@ -1055,6 +1076,57 @@ async def test_polls_import_readings_that_the_supplier_publishes_days_late(
     total = entity_registry.async_get_entity_id("sensor", DOMAIN, f"{_DEFAULT_METER}_total")
     newest = next(reading for reading in reversed(readings) if reading[0] <= published_until)
     assert float(hass.states.get(total).state) == pytest.approx(float(newest[1]))
+
+
+@pytest.mark.usefixtures("recorder_mock")
+@pytest.mark.parametrize(
+    "published",
+    [
+        pytest.param(lambda hour: not 20 <= hour <= 28, id="outage_over_midnight_utc"),
+        pytest.param(lambda hour: hour % 24 == 12, id="one_reading_a_day"),
+    ],
+)
+async def test_force_full_backfill_keeps_the_sum_after_missing_hours(
+    hass: HomeAssistant, supplier_api: MagicMock, published: Callable[[int], bool],
+) -> None:
+    """A repeated backfill must not restart the sum at 0 when hours are missing.
+
+    The requested window starts at midnight UTC, so the row to continue from is
+    older than one hour when the supplier has no reading around that midnight.
+    """
+    today = datetime.now(timezone.utc).replace(
+        hour=0, minute=0, second=0, microsecond=0, tzinfo=None,
+    )
+    first_day = today - timedelta(days=10)
+    # Hours count from the start of the day before the backfilled window.
+    window_start = today - timedelta(days=3)
+    readings = [
+        reading
+        for reading in _hourly_readings(first_day, 10 * 24)
+        if published(
+            int((reading[0] - (window_start - timedelta(days=1))).total_seconds() // 3600)
+        )
+    ]
+
+    def respond(meter_number, supplier_id, date_from, date_to, **kwargs):
+        # Like the API, the window goes by the hour a reading's interval starts in.
+        return supplier_response([
+            reading
+            for reading in readings
+            if date_from.date() <= (reading[0] - timedelta(hours=1)).date() < date_to.date()
+        ])
+
+    supplier_api.async_get_meter_data.side_effect = respond
+    await _set_up_meter(hass)
+    before = await _hourly_sums(hass)
+    assert before == pytest.approx([(i + 1) / 100 for i in range(len(readings))])
+
+    await hass.services.async_call(
+        DOMAIN, "backfill_statistics", {"days": 3, "force_full": True}, blocking=True,
+    )
+    await _wait_for_statistics(hass)
+
+    assert await _hourly_sums(hass) == pytest.approx(before)
 
 
 @pytest.mark.usefixtures("recorder_mock")
