@@ -15,7 +15,12 @@ from custom_components.minvandforsyning.api_client import (
     TokenRequestError,
 )
 from custom_components.minvandforsyning.const import SUPPLIER_SCAN_DELAY_SECONDS
-from custom_components.minvandforsyning.protobuf_parser import DataColumn, DataTable
+from custom_components.minvandforsyning.protobuf_parser import (
+    TYPE_DATE,
+    TYPE_DECIMAL,
+    DataColumn,
+    DataTable,
+)
 
 from .payloads import supplier_response
 
@@ -57,7 +62,9 @@ def _readings_tables(*rows: dict) -> list[DataTable]:
     """Parsed tables with these rows in the readings table, whatever their types."""
     readings = DataTable()
     readings.columns = [
-        DataColumn(name, 0) for name in ("ReadingDate", "Reading", "Consumption")
+        DataColumn("ReadingDate", TYPE_DATE),
+        DataColumn("Reading", TYPE_DECIMAL),
+        DataColumn("Consumption", TYPE_DECIMAL),
     ]
     readings.rows = list(rows)
     return [*(DataTable() for _ in range(6)), readings]

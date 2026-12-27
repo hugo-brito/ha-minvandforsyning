@@ -1,153 +1,163 @@
 """Tests for the protobuf-net-data parser."""
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
 
-from custom_components.minvandforsyning.protobuf_parser import ProtobufReader, parse_dataset
-from custom_components.minvandforsyning.protobuf_parser import WIRE_START_GROUP, WIRE_END_GROUP
+from custom_components.minvandforsyning.api_client import InvalidResponseError, parse_readings
+from custom_components.minvandforsyning.protobuf_parser import (
+    TYPE_DATE,
+    TYPE_DECIMAL,
+    parse_dataset,
+)
+
+from .payloads import supplier_response, varint
 
 FIXTURES = Path(__file__).parent / "fixtures"
-METER_DATA = FIXTURES / "meter_data.bin"
-GROUND_TRUTH = FIXTURES / "ground_truth.json"
+NOW = datetime(2026, 3, 31, tzinfo=timezone.utc)
 
 
-@pytest.fixture(scope="module")
-def tables():
-    data = METER_DATA.read_bytes()
-    return parse_dataset(data)
+def test_meter_data_matches_the_ground_truth():
+    """The generator in fixtures/generator wrote both files from the same data."""
+    tables = parse_dataset((FIXTURES / "meter_data.bin").read_bytes())
+    expected = json.loads((FIXTURES / "ground_truth.json").read_text(encoding="utf-8"))
+
+    assert [[column.name for column in table.columns] for table in tables] == [
+        [column["name"] for column in table["columns"]] for table in expected
+    ]
+    assert [len(table.rows) for table in tables] == [0, 0, 0, 0, 0, 0, 168, 0]
+    assert tables[6].rows == [
+        {
+            "ReadingDate": datetime.fromisoformat(row["ReadingDate"]),
+            "Reading": Decimal(row["Reading"]),
+            "Consumption": Decimal(row["Consumption"]),
+            "OwingNext": Decimal(row["OwingNext"]),
+        }
+        for row in expected[6]["rows"]
+    ]
 
 
-@pytest.fixture(scope="module")
-def ground_truth():
-    return json.loads(GROUND_TRUTH.read_text(encoding="utf-8"))
+def test_every_way_to_store_a_value():
+    """The same generator wrote these; the other columns have types that are skipped."""
+    [table] = parse_dataset((FIXTURES / "value_types.bin").read_bytes())
+
+    assert table.rows == [
+        {"Date": date, "Decimal": Decimal(number)}
+        for date, number in [
+            (datetime(2026, 3, 28), "103.052"),
+            (datetime(2026, 3, 28, 13), "-0.001"),
+            (datetime(2026, 3, 28, 13, 5), "0"),
+            (datetime(2026, 3, 28, 13, 5, 7), "4294967296"),
+            (datetime(2026, 3, 28, 13, 5, 7, 123000), "18446744073709551616"),
+            (datetime(2026, 3, 28, 13, 5, 7, 123456), "1.5"),
+            (datetime(1969, 12, 31, 23), "1"),
+            (datetime.min, "1"),
+            (datetime.max, "1"),
+        ]
+    ] + [{}]
 
 
-class TestDataSetStructure:
-    def test_table_count(self, tables):
-        assert len(tables) == 8
+def test_an_incomplete_response_is_rejected():
+    """The last reading must never lose a part of its value."""
+    response = supplier_response([
+        (datetime(2026, 3, 30, 22), "103.046", "12"),
+        (datetime(2026, 3, 30, 23), "103.050667", "4.667"),
+    ])
+    assert len(parse_readings(response, NOW)) == 2
 
-    def test_all_tables_have_columns(self, tables):
-        for i, t in enumerate(tables):
-            assert len(t.columns) > 0, f"Table {i} has no columns"
+    for length in range(len(response)):
+        with pytest.raises(InvalidResponseError):
+            parse_readings(response[:length], NOW)
 
-    @pytest.mark.parametrize(
-        "index, expected_cols",
-        [
-            (0, ["MR_AnalysisID", "CreatedDate"]),
-            (1, ["MR_Analysis_ItemID", "MR_AnalysisID", "AnalysisType", "KeyType"]),
-            (6, ["TS", "ReadingDate", "Reading", "InfoCode", "TSOfPrior", "Consumption", "OwingNext"]),
-            (7, ["AnalysisType", "MeterInAnalysisCount"]),
-        ],
+
+def test_a_row_without_consumption_is_skipped():
+    """A meter's first row has no earlier reading to compare with."""
+    response = supplier_response([
+        (datetime(2026, 3, 30, 22), "103.046", "12"),
+        (datetime(2026, 3, 30, 23), "103.052", "6"),
+    ])
+    first_consumption = b"\x1b\x08" + varint(12) + b"\x1c"
+    assert response.count(first_consumption) == 1
+
+    [reading] = parse_readings(response.replace(first_consumption, b""), NOW)
+
+    assert reading.reading == Decimal("103.052")
+
+@pytest.mark.parametrize("name", [b"ReadingDate", b"Reading", b"Consumption"])
+def test_a_reading_column_with_another_type_is_rejected(name):
+    """Its values would be skipped, which would look like a meter without readings."""
+    response = supplier_response([(datetime(2026, 3, 30, 23), "103.052", "6")])
+    type_position = response.index(name + b"\x10") + len(name) + 1
+    changed = response[:type_position] + b"\x09" + response[type_position + 1:]  # double
+
+    with pytest.raises(InvalidResponseError, match="reading columns"):
+        parse_readings(changed, NOW)
+
+
+def _table(data_type: int, value: bytes) -> bytes:
+    """Encode a table with one column and one row. The value includes its tags."""
+    return b"\x0b\x13\x0a\x01A\x10" + varint(data_type) + b"\x14\x1b" + value + b"\x1c\x0c"
+
+
+def test_the_largest_decimal_with_the_most_places():
+    decimal = b"\x08" + varint(2**64 - 1) + b"\x10" + varint(2**32 - 1) + b"\x18" + varint(28 << 1)
+
+    [table] = parse_dataset(_table(TYPE_DECIMAL, b"\x0b" + decimal + b"\x0c"))
+
+    assert table.rows == [{"A": Decimal(2**96 - 1) / 10**28}]
+
+
+@pytest.mark.parametrize(
+    ("data", "error"),
+    [
+        pytest.param(_table(TYPE_DATE, b"\x0b\x10\x09\x0c"), "date unit 9", id="date_unit"),
+        pytest.param(_table(TYPE_DATE, b"\x0b\x10\x0f\x0c"), "date unit 15", id="no_min_or_max"),
+        pytest.param(
+            _table(TYPE_DATE, b"\x0b\x08" + varint(2**63) + b"\x0c"), "out of range", id="far_date",
+        ),
+        pytest.param(_table(TYPE_DATE, b"\x08\x01"), "wire type 0", id="date_without_a_group"),
+        pytest.param(
+            # Dividing by 10**places would take minutes.
+            _table(TYPE_DECIMAL, b"\x0b\x18" + varint(10**6 << 1) + b"\x0c"),
+            "out of range",
+            id="decimal_places",
+        ),
+        pytest.param(
+            _table(TYPE_DECIMAL, b"\x0b\x10" + varint(2**32) + b"\x0c"), "out of range", id="decimal_size",
+        ),
+        pytest.param(_table(TYPE_DECIMAL, b"\x0b\x0a\x00\x0c"), "field 1", id="text_in_a_decimal"),
+        pytest.param(_table(TYPE_DECIMAL, b"\x0b\x28\x07\x0c"), "field 5", id="field_in_a_decimal"),
+        pytest.param(_table(TYPE_DECIMAL, b"\x0b\x08\x07\x08\x01\x0c"), "field 1", id="field_twice"),
+        pytest.param(_table(TYPE_DECIMAL, b"\x03\x08\x07\x04"), "column 0", id="column_0"),
+        pytest.param(_table(TYPE_DECIMAL, b"\x13\x08\x07\x14"), "column 2", id="column_2_of_1"),
+        pytest.param(_table(TYPE_DECIMAL, b"\x0b\x08\x07\x1c"), "end tag of group 3", id="end_tag"),
+        pytest.param(b"\x0c", "wire type 4", id="end_tag_without_a_group"),
+        pytest.param(b"\x0e", "wire type 6", id="wire_type"),
+        pytest.param(b"\xff" * 10, "varint", id="endless_varint"),
+        pytest.param(b"\x0b" + b"\x23" * 100_000, "too deeply", id="deeply_nested_groups"),
+    ],
+)
+def test_damaged_data_is_rejected(data, error):
+    with pytest.raises(ValueError, match=error):
+        parse_dataset(data)
+
+
+def test_unknown_fields_are_skipped():
+    """A newer protobuf-net-data could add fields of any kind."""
+    # Most values have the byte of an end tag, 0x0c, which must not end anything.
+    unknown = (
+        b"\x20\x01"  # varint
+        + b"\x21" + b"\x0c" * 8  # fixed64
+        + b"\x22\x01\x0c"  # length-delimited, 1 byte
+        + b"\x23\x0b\x08\x01\x0c\x24"  # group with a group in it
+        + b"\x25" + b"\x0c" * 4  # fixed32
     )
-    def test_column_names(self, tables, index, expected_cols):
-        actual = [c.name for c in tables[index].columns]
-        assert actual == expected_cols
+    name = "Målernr".encode()
+    column = b"\x13" + unknown + b"\x0a" + varint(len(name)) + name + b"\x10\x0c\x14"
+    row = b"\x1b\x0b\x08\x07\x0c\x1c"
 
-    @pytest.mark.parametrize(
-        "index, expected_rows",
-        [(0, 0), (1, 0), (2, 0), (3, 0), (4, 0), (5, 0), (6, 168), (7, 0)],
-    )
-    def test_row_counts(self, tables, index, expected_rows):
-        assert len(tables[index].rows) == expected_rows
+    [table] = parse_dataset(unknown + b"\x0b" + unknown + column + row + b"\x0c")
 
-
-class TestReadingsTable:
-    """Tests for Table 6 (hourly meter readings)."""
-
-    def test_first_reading(self, tables):
-        row = tables[6].rows[0]
-        assert row["TS"] == 1
-        assert row["ReadingDate"] == datetime(2025, 10, 24, 0, 0, 0)
-        assert row["Reading"] == Decimal("100")
-        assert row["Consumption"] == Decimal("0")
-        assert row["TSOfPrior"] == 0
-
-    def test_second_reading(self, tables):
-        row = tables[6].rows[1]
-        assert row["ReadingDate"] == datetime(2025, 10, 24, 1, 0, 0)
-        assert row["Reading"] == Decimal("100")
-        assert row["Consumption"] == Decimal("0")
-
-    def test_last_reading(self, tables):
-        row = tables[6].rows[-1]
-        assert row["TS"] == 168
-        assert row["ReadingDate"] == datetime(2026, 3, 30, 23, 0, 0)
-        assert row["Reading"] == Decimal("103.052")
-        assert row["Consumption"] == Decimal("6")
-
-    def test_all_readings_have_required_columns(self, tables):
-        required = {"TS", "ReadingDate", "Reading", "Consumption"}
-        for i, row in enumerate(tables[6].rows):
-            missing = required - set(row.keys())
-            assert not missing, f"Row {i} missing columns: {missing}"
-
-    def test_readings_chronologically_ordered(self, tables):
-        dates = [r["ReadingDate"] for r in tables[6].rows]
-        assert dates == sorted(dates), "Readings not in chronological order"
-
-    def test_readings_are_monotonically_increasing(self, tables):
-        readings = [r["Reading"] for r in tables[6].rows]
-        for i in range(1, len(readings)):
-            assert readings[i] >= readings[i - 1], (
-                f"Reading decreased at row {i}: {readings[i-1]} -> {readings[i]}"
-            )
-
-    def test_consumption_is_non_negative(self, tables):
-        for i, row in enumerate(tables[6].rows):
-            assert row["Consumption"] >= 0, f"Negative consumption at row {i}"
-
-
-class TestGroundTruthComparison:
-    """Cross-verify Python parser output against C# ground truth."""
-
-    def test_table_count_matches(self, tables, ground_truth):
-        assert len(tables) == len(ground_truth)
-
-    def test_column_names_match_all_tables(self, tables, ground_truth):
-        for gt_table in ground_truth:
-            idx = gt_table["index"]
-            py_cols = [c.name for c in tables[idx].columns]
-            gt_cols = [c["name"] for c in gt_table["columns"]]
-            assert py_cols == gt_cols, f"Table {idx} column names differ"
-
-    def test_row_counts_match_all_tables(self, tables, ground_truth):
-        for gt_table in ground_truth:
-            idx = gt_table["index"]
-            assert len(tables[idx].rows) == len(gt_table["rows"]), (
-                f"Table {idx} row count: Python={len(tables[idx].rows)}, C#={len(gt_table['rows'])}"
-            )
-
-    def test_readings_table_values_match(self, tables, ground_truth):
-        gt_table = ground_truth[6]
-        for i, (py_row, gt_row) in enumerate(zip(tables[6].rows, gt_table["rows"])):
-            # Compare TS
-            assert py_row["TS"] == gt_row["TS"], f"Row {i} TS mismatch"
-            # Compare ReadingDate (C# outputs ISO with fractional seconds)
-            py_dt = py_row["ReadingDate"]
-            gt_dt = datetime.fromisoformat(gt_row["ReadingDate"])
-            assert py_dt == gt_dt, f"Row {i} ReadingDate: {py_dt} != {gt_dt}"
-            # Compare Reading (C# outputs decimal as string like "0.857")
-            assert Decimal(gt_row["Reading"]) == py_row["Reading"], \
-                f"Row {i} Reading: {py_row['Reading']} != {gt_row['Reading']}"
-            # Compare Consumption
-            assert Decimal(gt_row["Consumption"]) == py_row["Consumption"], \
-                f"Row {i} Consumption: {py_row['Consumption']} != {gt_row['Consumption']}"
-
-
-class TestGroupDepthLimit:
-    """Tests for protobuf parser group nesting depth limit."""
-
-    def test_deeply_nested_groups_rejected(self):
-        """Groups nested beyond _MAX_GROUP_DEPTH raise ValueError."""
-        # Build a payload with 150 nested StartGroup tags (field 1)
-        # Each StartGroup is tag byte 0x0B (field_num=1, wire_type=3)
-        depth = 150
-        payload = bytes([0x0B] * depth)
-        reader = ProtobufReader(payload)
-        # Read the first tag manually, then skip the StartGroup
-        reader.read_tag()  # consumes first 0x0B
-        with pytest.raises(ValueError, match="maximum depth"):
-            reader.skip_field(WIRE_START_GROUP)
+    assert table.rows == [{"Målernr": Decimal(7)}]
