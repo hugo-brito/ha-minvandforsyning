@@ -7,7 +7,6 @@ import logging
 import re
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Any
 from zoneinfo import ZoneInfo
 
 from aiohttp import ClientResponseError
