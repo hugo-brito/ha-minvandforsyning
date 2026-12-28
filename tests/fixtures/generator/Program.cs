@@ -7,7 +7,8 @@ using ProtoBuf.Data;
 // Generates a fully synthetic protobuf-net-data fixture for the
 // ha-minvandforsyning parser tests. No value here is derived from any real
 // household trace. Emits meter_data.bin (native protobuf-net-data wire format,
-// the same family the supplier API uses) and a matching ground_truth.json.
+// the same family the supplier API uses) and a matching ground_truth.json, and
+// value_types.bin, whose expected values are in tests/test_protobuf_parser.py.
 
 internal static class Program
 {
@@ -30,14 +31,49 @@ internal static class Program
     {
         DataSet ds = BuildDataSet();
 
-        using (FileStream fs = File.Create("meter_data.bin"))
-        using (IDataReader reader = ds.CreateDataReader())
-        {
-            DataSerializer.Serialize(fs, reader);
-        }
+        Serialize("meter_data.bin", ds);
+        Serialize("value_types.bin", BuildValueTypes());
 
         File.WriteAllText("ground_truth.json", ToGroundTruth(ds), new UTF8Encoding(false));
-        Console.WriteLine($"Wrote meter_data.bin and ground_truth.json (table 6 rows: {ds.Tables[6].Rows.Count})");
+        Console.WriteLine($"Wrote meter_data.bin, value_types.bin and ground_truth.json (table 6 rows: {ds.Tables[6].Rows.Count})");
+    }
+
+    private static void Serialize(string path, DataSet ds)
+    {
+        using FileStream fs = File.Create(path);
+        using IDataReader reader = ds.CreateDataReader();
+        DataSerializer.Serialize(fs, reader);
+    }
+
+    // One row for each way that protobuf-net stores a date, and one row without values.
+    // The test has the same dates and decimals. Between them are columns that the parser skips.
+    private static DataSet BuildValueTypes()
+    {
+        DataTable t = Table("value types",
+            ("Date", typeof(DateTime)), ("String", typeof(string)), ("Int64", typeof(long)),
+            ("Boolean", typeof(bool)), ("Single", typeof(float)), ("Double", typeof(double)),
+            ("Guid", typeof(Guid)), ("TimeSpan", typeof(TimeSpan)), ("Bytes", typeof(byte[])),
+            ("Decimal", typeof(decimal)), ("Int32", typeof(int)));
+
+        void Add(string date, decimal number, int integer) => t.Rows.Add(
+            DateTime.Parse(date, CultureInfo.InvariantCulture), "text", -5L, true, 1.5f, -2.5,
+            new Guid("00112233-4455-6677-8899-aabbccddeeff"), TimeSpan.FromMinutes(-90),
+            new byte[] { 0x0c, 0x1c }, number, integer);
+
+        Add("2026-03-28", 103.052m, 0);
+        Add("2026-03-28T13:00:00", -0.001m, -5);
+        Add("2026-03-28T13:05:00", 0m, int.MaxValue);
+        Add("2026-03-28T13:05:07", 4294967296m, int.MinValue);
+        Add("2026-03-28T13:05:07.123", 18446744073709551616m, 1);
+        Add("2026-03-28T13:05:07.1234567", 1.50m, 1);
+        Add("1969-12-31T23:00:00", 1m, 1);
+        Add("0001-01-01", 1m, 1);
+        Add("9999-12-31T23:59:59.9999999", 1m, 1);
+        t.Rows.Add(t.NewRow());
+
+        var ds = new DataSet { Locale = CultureInfo.InvariantCulture };
+        ds.Tables.Add(t);
+        return ds;
     }
 
     private static DataSet BuildDataSet()

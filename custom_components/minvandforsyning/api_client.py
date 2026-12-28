@@ -40,11 +40,17 @@ from .const import (
     TOKEN_GENERATOR_URL,
     TOKEN_PATH,
 )
-from .protobuf_parser import parse_dataset
+from .protobuf_parser import TYPE_DATE, TYPE_DECIMAL, parse_dataset
 
 _LOGGER = logging.getLogger(__name__)
 
-_READING_COLUMNS = frozenset({COL_READING_DATE, COL_READING, COL_CONSUMPTION})
+# The parser skips values of other types, so a reading column with another type
+# would look like a meter without readings.
+_READING_COLUMNS = frozenset({
+    (COL_READING_DATE, TYPE_DATE),
+    (COL_READING, TYPE_DECIMAL),
+    (COL_CONSUMPTION, TYPE_DECIMAL),
+})
 # A reading dated outside these limits can't be real. Before 1970, the hour
 # arithmetic can fail; after now, it would become the newest statistic, and
 # every later import would skip the real readings before it. The tolerance
@@ -110,7 +116,7 @@ def parse_readings(raw: bytes, now: datetime) -> list[MeterReading]:
 
     Rows without a date, reading and consumption are skipped, and so are rows
     with a date or value that can't be real. Raises InvalidResponseError when
-    the response cannot be parsed or lacks the readings table.
+    the response cannot be parsed or lacks the readings table or its columns.
     """
     try:
         tables = parse_dataset(raw)
@@ -122,8 +128,8 @@ def parse_readings(raw: bytes, now: datetime) -> list[MeterReading]:
             f"Response has {len(tables)} tables, expected at least {READINGS_TABLE_INDEX + 1}"
         )
     table = tables[READINGS_TABLE_INDEX]
-    if not _READING_COLUMNS.issubset(column.name for column in table.columns):
-        raise InvalidResponseError("Response is missing the meter reading columns")
+    if not _READING_COLUMNS.issubset((column.name, column.data_type) for column in table.columns):
+        raise InvalidResponseError("Response is missing the expected meter reading columns")
 
     latest = now + _FUTURE_READING_TOLERANCE
     readings: list[MeterReading] = []
@@ -336,7 +342,7 @@ class MinvandforsyningClient:
         """Return the newest recent meter reading, or None if there is none.
 
         Raises InvalidResponseError when the response cannot be parsed or lacks
-        the readings table.
+        the readings table or its columns.
         """
         now = datetime.now(timezone.utc)
         raw = await self.async_get_meter_data(

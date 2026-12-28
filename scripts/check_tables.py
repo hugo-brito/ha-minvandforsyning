@@ -1,4 +1,4 @@
-"""One-shot script to inspect all tables from the Ramboll API."""
+"""One-shot script to inspect all tables from the Ramboll API. Rows show only dates and decimals."""
 import asyncio
 import importlib.util
 import sys
@@ -42,7 +42,7 @@ async def main():
         print()
 
         for i, table in enumerate(tables):
-            cols = [c.name for c in table.columns]
+            cols = [f"{c.name} (type {c.data_type})" for c in table.columns]
             print(f"=== Table {i+1} (index {i}) ===")
             print(f"  Columns: {cols}")
             print(f"  Rows: {len(table.rows)}")
